@@ -4,7 +4,7 @@ set -e
 # Configuration
 DB_USER="postgres"            # Database username
 DB_NAME="lol"                 # Database name
-PORTS=(5432 5433)             # List of ports to validate
+PORTS=(5432)             # List of ports to validate
 EXPECTED_TABLES=("players" "teams" "matches" "playerstats" "champions" "teamhistory") # Expected tables
 
 # Function to validate schema for a specific instance

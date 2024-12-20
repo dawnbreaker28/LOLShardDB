@@ -10,7 +10,7 @@ DB_NAME="lol"                 # Target database name
 SQL_FILE="../test/sample.sql" # Path to the SQL file to run
 
 # Array of PostgreSQL ports to check
-DB_PORTS=("5432" "5433")
+DB_PORTS=("5432")
 
 # Check if the SQL file exists
 if [ ! -f "$SQL_FILE" ]; then
