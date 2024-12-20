@@ -4,14 +4,12 @@ from db_utils import insert_data
 
 # Define files and database table mappings, order important, need to be strictly followed.
 FILES_TO_TABLES = { 
-    "teams.pkl": {"table": "Teams", "mapping": "teams"},
-    "players.pkl": {"table": "Players", "mapping": "players"},
-    
-    "matches.pkl": {"table": "Matches", "mapping": "matches"},
-    
-    "champions.pkl": {"table": "Champions", "mapping": "champions"},
-    "playerstats.pkl": {"table": "PlayerStats", "mapping": "playerstats"},
-    "teamhistory.pkl": {"table": "TeamHistory", "mapping": "teamhistory"}
+    "teams.pkl": {"table": "Teams", "mapping": "teams", "sharding_key": "TeamNameShort"},
+    "players.pkl": {"table": "Players", "mapping": "players", "sharding_key": "PlayerID" },  
+    "matches.pkl": {"table": "Matches", "mapping": "matches", "sharding_key": "MatchID"},
+    "champions.pkl": {"table": "Champions", "mapping": "champions", "sharding_key": "ChampionName"},
+    "playerstats.pkl": {"table": "PlayerStats", "mapping": "playerstats", "sharding_key": "MatchID"},
+    "teamhistory.pkl": {"table": "TeamHistory", "mapping": "teamhistory",  "sharding_key": "PlayerID"}
 }
 
 def process_and_insert():
@@ -31,7 +29,8 @@ def process_and_insert():
 
         # Insert into database
         table_name = config["table"]
-        insert_data(df, table_name, columns=list(column_mapping.values()))
+        sharding_key = config['sharding_key']
+        insert_data(df, table_name, columns=list(column_mapping.values()), sharding_key=sharding_key)
 
 if __name__ == "__main__":
     process_and_insert()
