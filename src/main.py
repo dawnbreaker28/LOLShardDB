@@ -1,6 +1,6 @@
 from process_data import load_pkl_to_dataframe, apply_column_mapping
 from colomn_mapping import COLUMN_MAPPINGS
-from db_utils import insert_data
+from db_utils import insert_data, create_distributed_table
 
 # Define files and database table mappings, order important, need to be strictly followed.
 FILES_TO_TABLES = { 
@@ -29,7 +29,11 @@ def process_and_insert():
 
         # Insert into database
         table_name = config["table"]
-        sharding_key = config['sharding_key']
+        sharding_key = config["sharding_key"]
+        
+        # Convert table to distributed if not already done
+        create_distributed_table(table_name, sharding_key)
+        
         insert_data(df, table_name, columns=list(column_mapping.values()), sharding_key=sharding_key)
 
 if __name__ == "__main__":

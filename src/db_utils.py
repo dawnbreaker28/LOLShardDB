@@ -3,21 +3,21 @@ from hashlib import md5
 import pandas as pd
 
 # Define database configurations for multiple instances
-DB_CONFIGS = {
-    "db_5432": {"dbname": "lol", "user": "postgres", "password": "", "host": "localhost", "port": 5432},
-    "db_5433": {"dbname": "lol", "user": "postgres", "password": "", "host": "localhost", "port": 5433}
-}
+# DB_CONFIGS = {
+#     "db_5432": {"dbname": "lol", "user": "postgres", "password": "", "host": "localhost", "port": 5432},
+#     "db_5433": {"dbname": "lol", "user": "postgres", "password": "", "host": "localhost", "port": 5433}
+# }
 
-def get_db_connection(db_config):
-    """
-    Establish and return a PostgreSQL database connection.
-    Args:
-        db_config: Dictionary with database configuration details.
-    Returns:
-        A PostgreSQL connection object.
-    """
+def get_db_connection():
+    """Establish and return a PostgreSQL connection to the Citus coordinator node."""
     try:
-        conn = psycopg2.connect(**db_config)
+        conn = psycopg2.connect(
+            dbname="lol",
+            user="postgres",
+            password="",  # Use your Citus password
+            host="localhost",  # Citus coordinator runs locally
+            port=5432          # Default port
+        )
         return conn
     except Exception as e:
         print(f"Database connection error: {e}")
@@ -36,48 +36,60 @@ def determine_shard(key_value):
 
 def insert_data(df, table_name, columns, sharding_key):
     """
-    Insert data into the specified table across multiple database instances using sharding logic.
+    Insert data into the specified table in a Citus database.
     Args:
         df: Processed DataFrame ready for insertion.
         table_name: Target table in the database.
         columns: Columns to insert into the database.
-        sharding_key: Column used for determining the target shard.
+        sharding_key: The column used as the sharding key.
     """
-    # Create connections to all database instances
-    connections = {db: get_db_connection(DB_CONFIGS[db]) for db in DB_CONFIGS}
-    cursors = {db: conn.cursor() for db, conn in connections.items() if conn}
-
-    if not all(connections.values()):
-        print("Failed to connect to all database instances. Exiting.")
+    conn = get_db_connection()
+    if not conn:
         return
 
+    cursor = conn.cursor()
+    placeholders = ", ".join(["%s"] * len(columns))
+    insert_query = f"INSERT INTO {table_name} ({', '.join(columns)}) VALUES ({placeholders}) ON CONFLICT DO NOTHING;"
+
     try:
-        # Prepare insertion query template
-        placeholders = ", ".join(["%s"] * len(columns))
-        insert_query = f"INSERT INTO {table_name} ({', '.join(columns)}) VALUES ({placeholders}) ON CONFLICT DO NOTHING;"
-
-        # Insert rows based on sharding logic
         for _, row in df.iterrows():
-            shard_key_value = str(row[sharding_key])
-            target_shard = determine_shard(shard_key_value)  # Determine target database
-            cursor = cursors[target_shard]
+            if pd.isnull(row[sharding_key]):
+                print(f"Skipping row with null sharding key in {table_name}.")
+                continue
             cursor.execute(insert_query, tuple(row[col] for col in columns))
-
-        # Commit transactions to all shards
-        for conn in connections.values():
-            conn.commit()
-        print(f"Data inserted successfully into {table_name} across shards.")
-    
+        conn.commit()
+        print(f"Data inserted successfully into {table_name}.")
     except Exception as e:
-        print(f"Error inserting data into distributed shards: {e}")
-        for conn in connections.values():
-            conn.rollback()
+        print(f"Error inserting data into {table_name}: {e}")
+        conn.rollback()
     finally:
-        # Close all cursors and connections
-        for cursor in cursors.values():
-            cursor.close()
-        for conn in connections.values():
-            conn.close()
+        cursor.close()
+        conn.close()
+
+
+def create_distributed_table(table_name, sharding_key):
+    """
+    Convert a table into a distributed table in Citus.
+    Args:
+        table_name (str): Name of the table.
+        sharding_key (str): The column to use for sharding.
+    """
+    conn = get_db_connection()
+    if not conn:
+        return
+
+    cursor = conn.cursor()
+    try:
+        query = f"SELECT create_distributed_table('{table_name}', '{sharding_key}');"
+        cursor.execute(query)
+        conn.commit()
+        print(f"Table {table_name} has been distributed using '{sharding_key}' as the sharding key.")
+    except Exception as e:
+        print(f"Error distributing table {table_name}: {e}")
+    finally:
+        cursor.close()
+        conn.close()
+
 
 # Main execution block
 if __name__ == "__main__":

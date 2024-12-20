@@ -1,3 +1,5 @@
+CREATE EXTENSION IF NOT EXISTS citus;
+
 -- Drop tables in reverse dependency order
 DROP TABLE IF EXISTS PlayerStats CASCADE;
 DROP TABLE IF EXISTS Matches CASCADE;
@@ -64,3 +66,12 @@ CREATE TABLE TeamHistory (
     EndDate DATE,
     PRIMARY KEY (PlayerID, TeamName, StartDate)
 );
+
+
+-- Convert tables into distributed tables using their sharding keys
+SELECT create_distributed_table('players', 'playerid');
+SELECT create_distributed_table('teams', 'teamname');
+SELECT create_distributed_table('matches', 'matchid');
+SELECT create_distributed_table('playerstats', 'matchid');
+SELECT create_distributed_table('teamhistory', 'playerid');
+SELECT create_distributed_table('champions', 'championname');
