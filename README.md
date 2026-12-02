@@ -1,136 +1,90 @@
-# **LoL Pro League Distributed Database (Demo Project)**
+# LOLShardDB
 
-This project builds a **distributed PostgreSQL database** using data from the **League of Legends (LoL) Pro League**. It demonstrates the concepts of **distributed database design using sharding** with the **Citus extension**. The project is intended **for demo purposes only**. High performance and production-level features are **not the goal** of this project.
+A local demo of PostgreSQL sharding with Citus, using League of Legends esports data. It
+starts a coordinator and worker, loads data snapshots, and demonstrates how two tables can
+join on a shared distribution key.
 
----
+## Set up the demo
 
-## **Features**
-- **Automated Citus setup** using shell scripts (`init_citus.sh`).  
-- **Data processing and importing** automated via Python scripts (`run_data_pipeline.sh`).  
-- **Distributed PostgreSQL setup** with Citus for sharding and distribution.  
-- Demonstrates **co-located joins** for distributed tables.  
-- Data from the **League of Legends Pro League** is used as an example.
+Use Docker, Git LFS, Bash, PostgreSQL client tools (`psql` and `pg_isready`), and Python 3.12.
+Run these commands from the repository root.
 
----
-
-## **Requirements**
-- PostgreSQL 14 or higher  
-- Citus extension installed and configured  
-- Docker installed and running  
-- Bash (Unix-like system)  
-- Python 3.8 or higher (for data processing scripts)  
-- Basic knowledge of PostgreSQL, sharding, and shell scripting  
-
----
-
-## **Setup and Usage**
-
-### 1. **Clone the Repository**
 ```bash
-git clone <your-repo-url>
-cd <your-project-directory>
+git lfs install --local
+git lfs pull
+
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install 'pandas==2.2.3' 'psycopg2-binary==2.9.10'
 ```
 
----
+Run the database setup in an isolated local environment. The cluster script uses trust
+authentication and recreates containers named `citus_coordinator` and `citus_worker_1`.
+The import script drops and recreates the demo tables in the `lol` database.
 
-### 2. **Set Permissions for Shell Scripts**
-Ensure all `.sh` scripts in the `scripts` directory are executable:
 ```bash
-chmod +x ./scripts/*.sh
 cd scripts
-```
-
----
-
-### 3. **Initialize the Citus Cluster**
-Run the `init_citus.sh` script to set up the Citus coordinator and worker nodes:
-```bash
 ./init_citus.sh
 ```
-This script will:
-1. Start a Docker-based Citus cluster (coordinator and worker node).
-2. Configure the Citus extension.
-3. Register worker nodes for data distribution.
 
----
+Citus registers workers per database. Create `lol` on both nodes and register the worker
+again from that database before loading the schema.
 
-### 4. **Run the Data Pipeline**
-Use the `run_data_pipeline.sh` script to process and load the League of Legends data into the distributed database:
 ```bash
+for node in citus_coordinator citus_worker_1; do
+  docker exec "$node" createdb -U postgres lol
+  docker exec "$node" psql -U postgres -d lol -v ON_ERROR_STOP=1 \
+    -c 'CREATE EXTENSION IF NOT EXISTS citus;'
+done
+
+docker exec citus_coordinator psql -U postgres -d lol -v ON_ERROR_STOP=1 \
+  -c "SELECT citus_set_coordinator_host('citus_coordinator', 5432); SELECT citus_add_node('citus_worker_1', 5432);"
+
 ./run_data_pipeline.sh
+./test.sh
 ```
-This script will:
-1. Create and distribute tables across worker nodes.
-2. Process the raw data files (e.g., `teams.pkl`, `players.pkl`).
-3. Insert the data into the corresponding tables.
 
----
+The importer can report that a table is already distributed because the schema configures
+distribution before loading the data. Check the row counts reported by the query runner.
 
-### 5. **Validate the Setup**
-To ensure the tables have been distributed correctly and the data has been loaded:
+The import skips missing files. The checked-in snapshots omit `playerstats.pkl`, so
+the `playerstats` table stays empty until you generate and import that snapshot.
+The data collection notebook contains the Leaguepedia queries. [Data collection notebook](src/fetch_data.ipynb)
 
-1. Connect to the Citus coordinator using `psql`:
+## Inspect table placement
+
+Connect to `lol` on the coordinator.
+
 ```bash
-docker exec -it citus_coordinator psql -U postgres
+psql -h localhost -U postgres -d lol
 ```
 
-2. Run the following queries to verify table distribution:
 ```sql
-SELECT logicalrelid::regclass, distribution_column
-FROM pg_dist_partition;
+SELECT table_name, distribution_column, colocation_id
+FROM citus_tables
+ORDER BY table_name;
 
-SELECT * FROM master_get_active_worker_nodes();
+SELECT m.matchid, m.date, p.playerid, p.kills
+FROM matches AS m
+JOIN playerstats AS p USING (matchid)
+WHERE p.kills > 5
+LIMIT 10;
 ```
 
----
+`matches` and `playerstats` both use `matchid` as the distribution key. Compare their
+`colocation_id` values to see that the two tables share a placement group. More queries
+are available in [`test/sample.sql`](test/sample.sql).
 
-### 6. **Query the Distributed Tables**
-You can now run queries against the distributed tables. For example:
+## Repository layout
 
-- Perform a **co-located join** between `matches` and `playerstats`:
-```sql
-SELECT m.matchid, m.date, p.playerid, p.kills, p.deaths
-FROM matches m
-JOIN playerstats p ON m.matchid = p.matchid
-WHERE p.kills > 5;
-```
+| Path | Contents |
+| --- | --- |
+| [`config/schema.sql`](config/schema.sql) | Table definitions and Citus distribution keys |
+| [`data/`](data/) | Pickle snapshots tracked with Git LFS |
+| [`scripts/`](scripts/) | Cluster setup, import, and query runner |
+| [`src/`](src/) | Data preparation and loading |
 
----
+## License
 
-## **Common Errors and Troubleshooting**
-
-1. **`ERROR: complex joins are only supported when all distributed tables are co-located`**  
-   - Ensure both tables are distributed on the **same column**. Use:
-     ```sql
-     SELECT logicalrelid::regclass, distribution_column
-     FROM pg_dist_partition;
-     ```
-
-3. **`ERROR: table "X" is already distributed`**  
-   - Skip the `create_distributed_table` step if the table is already distributed.
-
----
-
-## **Workflow Overview**
-1. **Set up the Citus Cluster**: Use `init_citus.sh` to initialize coordinator and worker nodes.
-2. **Process and Import Data**: Use `run_data_pipeline.sh` to create tables and load data.
-3. **Verify Tables**: Confirm that tables are distributed across worker nodes.
-4. **Query Data**: Run distributed queries and co-located joins on the cluster.
-
----
-
-## **Notes**
-- The project is intended for **demo purposes only**.  
-- It does not aim for production-level performance or scalability.  
-- Ensure Docker is installed and PostgreSQL services are configured correctly.
-
----
-
-## **License**
-This project is licensed under the MIT License.
-
----
-
-## **Disclaimer**
-This project is for educational and demonstration purposes only. The data and database architecture are not intended for commercial use.
-
+The demo code is licensed under the [MIT License](https://opensource.org/license/mit).
+The data snapshots are included for educational demonstration.
